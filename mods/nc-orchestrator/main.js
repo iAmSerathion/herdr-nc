@@ -8,12 +8,20 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { agents, spaces, terminals, run, hc, exec, notify, appHome, readTextFile, theme, props, settings, openOverlay, closeOverlay } from "herdr";
+import { agents, spaces, terminals, run, hc, exec, notify, appHome, readTextFile, theme, props, settings, openOverlay, closeOverlay, shared, setShared } from "herdr";
 import { demo } from "./fixture.js";
 
 // ✕ in a card's header hides its layout block (props.card); the nc-cards bar shows it again.
 const hideCard = (t, id) => div().id("nc-card-hide").flex_none().px(4).text_size(11).text_color(t.dim).cursor_pointer()
   .hover((s) => s.text_color(t.foreground)).tooltip("Hide this card").on_click(() => run("layout.hide", { id })).child("✕");
+
+// The "pipeline ↗" window: its last size (dragged at its bottom-right grip) is kept in shared().
+const SIZE = "nc.orchestrator.size";
+const MIN = { w: 420, h: 280 };
+const winSize = () => { const s = shared(SIZE); return s?.w > 0 && s?.h > 0 ? s : { w: 760, h: 680 }; };
+// Opening the same key again replaces the window in its place, so this also applies a new size.
+const openWindow = (demo, size = winSize()) => openOverlay({ mod: "nc-orchestrator", kind: "window",
+  key: "nc-orchestrator-window", width: size.w, height: size.h, props: { window: true, demo } });
 
 const PY = "/usr/bin/python3";
 const SPIN = "mods/nc-orchestrator/spinner.svg"; // copy of Herdr's workspace-chrome/spinner.svg (Apache-2.0)
@@ -263,6 +271,7 @@ export default class Orchestrator extends View {
     this.seen = null; // plan state and task statuses at the last load, for toasts
     this.sending = false; // Approve plan in flight
     this.sent = null; // its result line
+    if (props()?.resizer) { this.dx = 0; this.dy = 0; this.done = false; return; } // only the drag layer
     if (props()?.demo) {
       this.fixture = demo(Date.now(), props().demo);
       this.open = "A2"; // the demo shows one expanded task
@@ -653,8 +662,38 @@ export default class Orchestrator extends View {
       .child(text(11 * z, t.working, span(x.started, null, now)).flex_none()))];
   }
 
+  // Resizing: the grip opens this full-window layer, because a mod only hears pointer moves
+  // over itself and the window must grow past its own edge. The layer draws the new outline
+  // and, on release, reopens the window at that size and closes itself.
+  resizer(t, r) {
+    const size = () => ({
+      w: Math.round(Math.max(MIN.w, Math.min(r.w + this.dx, (this.lw || Infinity) - r.ox - (r.mw - r.w)))),
+      h: Math.round(Math.max(MIN.h, Math.min(r.h + this.dy, (this.lh || Infinity) - r.oy - (r.mh - r.h)))),
+    });
+    const finish = () => {
+      if (this.done) return;
+      this.done = true;
+      const s = size();
+      setShared(SIZE, s);
+      openWindow(r.demo, s);
+      closeOverlay(props().overlay);
+    };
+    const s = size();
+    return div().id("orch-resize").size_full().relative().cursor_nwse_resize()
+      .on_size_change((z) => { this.lw = z.width; this.lh = z.height; })
+      .on_mouse_move((e, cx) => { this.dx = e.position.x - r.x0; this.dy = e.position.y - r.y0; cx.notify(); })
+      .on_mouse_up("left", () => finish())
+      // A release outside Herdr never arrives: the next press ends the resize instead.
+      .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); finish(); })
+      .child(div().absolute().left(r.ox).top(r.oy).w(r.mw + s.w - r.w).h(r.mh + s.h - r.h)
+        .rounded(10).border(2).border_color(t.accent))
+      .child(div().absolute().left(r.ox + 8).top(r.oy + 8).px(6).py(2).rounded(5).bg(t.popover)
+        .text_size(11).text_color(t.muted).child(`${s.w} × ${s.h}`));
+  }
+
   render(cx) {
     const t = theme(), p = props(), big = Boolean(p?.window), z = big ? 1.25 : 1;
+    if (p?.resizer) return this.resizer(t, p.resizer);
     const v = { t, z, big, now: Date.now(), mono: settings().font_family ?? "JetBrains Mono" };
     let d = this.fixture ?? null, note = null;
     if (!d) {
@@ -680,7 +719,7 @@ export default class Orchestrator extends View {
       .child(chip(v, runState, waiting ? "awaiting approval" : undefined))
       .when(!big, (el) => el.child(div().id("orch-open").text_size(11).text_color(t.dim).cursor_pointer()
         .hover((s) => s.text_color(t.foreground))
-        .on_click(() => openOverlay({ mod: "nc-orchestrator", kind: "window", key: "nc-orchestrator-window", width: 760, height: 680, props: { window: true, demo: p?.demo ?? false } }))
+        .on_click(() => openWindow(p?.demo ?? false))
         .child("pipeline ↗")))
       .when(big && Boolean(p?.overlay), (el) => el.child(div().id("orch-close").px(6).py(2).rounded(5).text_size(12).text_color(t.dim).cursor_pointer()
         .hover((s) => s.bg(t.hover).text_color(t.foreground))
@@ -690,14 +729,32 @@ export default class Orchestrator extends View {
       .when(Boolean(p?.card), (el) => el.child(hideCard(t, p.card)));
 
     const body = v_flex().id("orch-body").flex_1().min_h(0).overflow_y_scrollbar().px(12).pt(2).pb(10);
-    return v_flex().id("root").size_full().min_h(0).text_color(t.foreground)
-      .on_size_change((size, cx) => { if (size.width !== this.w) { this.w = size.width; cx.notify(); } })
+    return v_flex().id("root").relative().size_full().min_h(0).text_color(t.foreground)
+      .on_size_change((size, cx) => { this.h = size.height; if (size.width !== this.w) { this.w = size.width; cx.notify(); } })
       .when(big, (el) => el.bg(t.chrome).rounded(10))
       .child(head)
       .child(d
         ? body.children([...this.flow(v, d), ...this.workflows(v, d, big), ...this.subagents(v, d, big),
           ...this.workers(v, d, big), ...this.shells(v, d)])
           .when(Boolean(this.err), (el) => el.child(div().pt(8).text_size(11).text_color(t.dim).truncate().child(String(this.err))))
-        : body.child(div().text_size(12 * z).text_color(t.dim).child(note)));
+        : body.child(div().text_size(12 * z).text_color(t.dim).child(note)))
+      .when(big && Boolean(p?.overlay), (el) => el.child(this.grip(t, p)));
+  }
+
+  // Bottom-right corner of the window: drag to set its width and height.
+  grip(t, p) {
+    return div().id("orch-grip").absolute().right(0).bottom(0).size(16).flex().items_end().justify_end()
+      .pr(3).pb(1).cursor_nwse_resize().text_size(11).text_color(t.dim).hover((s) => s.text_color(t.foreground))
+      .tooltip("Drag to resize")
+      .on_mouse_down("left", (e, cx) => {
+        cx.stop_propagation(); // a press here must not drag the window
+        const b = e.bounds;
+        if (!b || !this.w || !this.h) return;
+        const { w, h } = winSize(), right = b.x + b.width, bottom = b.y + b.height;
+        openOverlay({ mod: "nc-orchestrator", kind: "window", frame: "none", width: 1, height: 1, at: { x: 0, y: 0 },
+          props: { resizer: { x0: e.position.x, y0: e.position.y, w, h, mw: this.w, mh: this.h,
+            ox: right - this.w, oy: bottom - this.h, demo: p?.demo ?? false } } });
+      })
+      .child("◢");
   }
 }

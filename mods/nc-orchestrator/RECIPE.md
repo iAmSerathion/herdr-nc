@@ -113,8 +113,10 @@ line, failed ones `blocked`, idle ones `border`. A line takes the look of what i
     when a terminal named like the worker's task id exists.
   - **Shells (n)**: the session's background shells (Bash `run_in_background`) not reported
     finished yet: spinner, description (`muted`), elapsed time (`working`).
-- **Window** ("pipeline ↗"): a Herdr window 760×680 with the key `nc-orchestrator-window`, a
-  `chrome` background and a "✕" in the header. Everything is 1.25× larger. A plan shows whole:
+- **Window** ("pipeline ↗"): a Herdr window with the key `nc-orchestrator-window`, a
+  `chrome` background, a "✕" in the header and a "◢" grip in its bottom-right corner. It opens
+  at its last size (760×680 the first time). It lives inside the Herdr window: Herdr has no
+  separate or always-on-top OS windows. Everything is 1.25× larger. A plan shows whole:
   phases as rows, lanes always as columns, every task expanded (with its "after: B1" line),
   chips not clickable. Every listed workflow (up to 8) opens every agent, with its phase title;
   every subagent (up to 8) shows its cost too.
@@ -199,6 +201,11 @@ line, failed ones `blocked`, idle ones `border`. A line takes the look of what i
 - **Clicks**: "pipeline ↗" opens the window, and "✕" closes it. A task chip in the card
   expands or closes it. "Approve plan" and "peek" act. In the window, "✕", "Approve plan" and
   "peek" stop the mouse-down's propagation, so they don't drag it; a press anywhere else drags it.
+  Dragging the "◢" grip resizes the window (at least 420×280, at most to Herdr's edge): the
+  press opens a frameless, full-window drag layer (another copy with `props.resizer`) that
+  draws the new outline and size; on release it saves the size, reopens the window with the
+  same key (so in its place) and closes itself. A release outside Herdr never arrives, so the
+  next press ends the resize. The window reloads its data after a resize.
 - **Demo**: with `"props": { "demo": true }` on the block, the card shows the made-up session
   in `fixture.js` with a running plan (task A2 expanded) and runs nothing. `"demo": "approval"`
   shows the same plan awaiting approval with the session idle (the button answers "demo: nothing
@@ -224,8 +231,10 @@ line, failed ones `blocked`, idle ones `border`. A line takes the look of what i
   `on` for another machine), `notify()` (toasts), `run("terminal.peek")`, `run("layout.hide")`,
   `readTextFile()` (usage.py, for another machine), `appHome()`, `theme()`, `props()`,
   `settings()` (`font_family`, for the mono prompt and arrow; "JetBrains Mono" without it),
-  `openOverlay({ kind: "window", key: "nc-orchestrator-window", width: 760, height: 680,
-  props: { window: true, demo } })`, `closeOverlay()`.
+  `openOverlay({ kind: "window", key: "nc-orchestrator-window", width, height,
+  props: { window: true, demo } })`, the drag layer `openOverlay({ kind: "window", frame: "none",
+  width: 1, height: 1, at: { x: 0, y: 0 }, props: { resizer } })`, `closeOverlay()`,
+  `shared()`/`setShared()` for `nc.orchestrator.size` (`{ w, h }`, the window's last size).
 - **gpui-kit**: `.loop` (opacity, top, left), `.frames`, `.spin`, `.transition` (width),
   `.tooltip` (crew reason, musts), `.on_size_change` (lanes stack below 420px).
 - **What it runs**, and nothing else:
@@ -447,5 +456,7 @@ name.
   "peek" opens it. State `done` toasts "Orchestrator done". Opening the card on a plan that already has failed
   tasks posts no toast.
 - On another machine, an isolated nc-work session shows its flow through `nc-work feed --orch`.
-- "pipeline ↗" opens the 760×680 window with the whole plan expanded and every agent of every
+- "pipeline ↗" opens the window (760×680, or its last size) with the whole plan expanded and every agent of every
   listed workflow, and "✕" closes it.
+- Dragging the window's "◢" grip shows the outline and size while held; on release the window
+  takes that size in its place, and "pipeline ↗" opens it at that size again (also after a restart).
